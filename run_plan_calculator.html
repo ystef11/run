@@ -389,7 +389,6 @@
     </div>
     <div class="btnrow">
       <button class="btn" id="goBtn">Построить план</button>
-<!--      <button class="btn sec" id="jsonBtn" disabled>Скачать plan.json для Garmin</button> -->
       <button class="btn sec" id="htmlBtn" disabled>Скачать HTML плана</button>
       <button class="btn sec" id="printBtn" disabled>Печать / PDF</button>
     </div>
@@ -1971,6 +1970,10 @@ function refreshView(){
   out.innerHTML=ANALYTICS_HTML+head+renderStaticFromEdit(cfgRef);
 }
 function renderEditor(){ refreshView(); }
+function enablePlanOutput(){
+  $('htmlBtn').disabled=false;
+  $('printBtn').disabled=false;
+}
 function deleteWorkout(idx){
   if(!EDIT||!EDIT[idx])return;
   if(!confirm(`Удалить «${EDIT[idx].name}»?`))return;
@@ -2131,7 +2134,7 @@ function saveModal(){
   if(!EDIT)EDIT=[];
   if(idx>=0)EDIT[idx]=w; else EDIT.push(w);
   closeModal(); renderEditor();
-  ['jsonBtn','htmlBtn','printBtn'].forEach(id=>$(id).disabled=false);
+  enablePlanOutput();
 }
 function fillForm(cfg){
   cfg=cfg||{};
@@ -2915,7 +2918,7 @@ $('goBtn').onclick=()=>{
       :{tag:cfg.tag,name:`План: ${p.analysis.goalShort||''} ${fmtT(p.analysis.endGoal)} · ${cfg.goalISO}`,marathon:cfg.goalISO,generated:dISO(new Date()),schema:1,cfg};
     EDIT=cloneWorkouts(p.workouts);
     refreshView();
-    ['jsonBtn','htmlBtn','printBtn'].forEach(id=>$(id).disabled=false);
+    enablePlanOutput();
     document.querySelector('#out h2').scrollIntoView({behavior:'smooth'});
   }catch(e){$('errBox').textContent=typeof e==='string'?e:('Ошибка: '+(e.message||e));$('errBox').style.display='block';}
 };
@@ -2961,7 +2964,7 @@ $('importInput').onchange=(e)=>{
     }
     note.style.display='block';
     if(!full)refreshView();
-    ['jsonBtn','htmlBtn','printBtn'].forEach(id=>$(id).disabled=false);
+    enablePlanOutput();
     if($('out').firstChild)$('out').scrollIntoView({behavior:'smooth'});
   };
   reader.readAsText(f,'utf-8');
@@ -2983,7 +2986,7 @@ $('recBtn').onclick=()=>{
   const note=$('importNote');
   note.innerHTML='План адаптирован под восстановление с '+fromISO+' на '+weeks+' нед.: '+res.summary+' Проверьте тренировки ниже и экспортируйте заново. Любая боль/откат симптомов — сократить и не форсировать; при травме согласуйте с врачом/физио.';
   note.style.display='block';
-  ['jsonBtn','htmlBtn','printBtn'].forEach(id=>$(id).disabled=false);
+  enablePlanOutput();
   if($('out').firstChild)$('out').scrollIntoView({behavior:'smooth'});
 };
 
@@ -2991,11 +2994,6 @@ function dl(name,text,mime){
   const b64=btoa(unescape(encodeURIComponent(text)));
   const u='data:'+mime+';base64,'+b64;
   const a=document.createElement('a');a.href=u;a.download=name;a.click();}
-
-$('jsonBtn').onclick=()=>{
-  if(!EDIT||!EDIT.length){alert('Нет тренировок для экспорта.');return;}
-  const meta={...(META||{tag:'[GEN]',schema:1}),generated:dISO(new Date())};
-  dl('plan.json',JSON.stringify({meta,workouts:EDIT},null,1),'application/json');};
 
 $('htmlBtn').onclick=()=>{
   if(!EDIT||!EDIT.length){alert('Нет тренировок для экспорта.');return;}

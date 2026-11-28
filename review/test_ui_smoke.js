@@ -9,7 +9,7 @@
  *   2. Каждый $('id') из JS существует в разметке (ловит класс дефекта «писали в $('marD'), а поля нет»).
  *   3. Каждый onclick/oninput из разметки ссылается на существующую функцию.
  *   4. Полный пользовательский путь в jsdom: заполнение формы → «Построить план» → таблица, блок
- *      достижимости, дни отдыха → экспорт JSON и HTML → правка тренировки через модалку.
+ *      достижимости, дни отдыха → экспорт HTML → правка тренировки через модалку.
  *   5. Отсутствие JS-ошибок и console.error на всём пути.
  */
 'use strict';
@@ -27,7 +27,7 @@ try { new Function(js); ok(true, 'скрипт парсится'); }
 catch (e) { ok(false, 'скрипт парсится', e.message); }
 
 // ---------- 2. $('id') существуют ----------
-const htmlOnly = src.slice(0, si) + src.slice(sj);
+const htmlOnly = (src.slice(0, si) + src.slice(sj)).replace(/<!--[\s\S]*?-->/g, '');
 const declared = new Set([...htmlOnly.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]));
 [...js.matchAll(/id="([a-zA-Z0-9_-]+)(?:-\$\{|")/g)].forEach(m => declared.add(m[1]));
 [...js.matchAll(/id="([^"$]+)"/g)].forEach(m => declared.add(m[1]));
@@ -80,10 +80,12 @@ setTimeout(() => {
     ok(/Отдых/.test(txt), 'дни отдыха попадают в таблицу');
     ok(/Питание/.test(txt) || /г\/ч/.test(txt), 'питание отображается');
 
-    const before = errs.length;
-    d.getElementById('jsonBtn').click();
-    d.getElementById('htmlBtn').click();
-    ok(errs.length === before, 'экспорт JSON и HTML без ошибок', errs.slice(before).join('; '));
+    let download;
+    w.HTMLAnchorElement.prototype.click = function () { download = this; };
+    const htmlBtn = d.getElementById('htmlBtn');
+    ok(!htmlBtn.disabled && !d.getElementById('printBtn').disabled, 'экспорт и печать доступны');
+    htmlBtn.click();
+    ok(download?.download === 'run_plan.html' && download.href.startsWith('data:text/html;'), 'экспорт HTML запускает скачивание');
 
     const edbtn = d.querySelector('#out .rowact .edbtn');
     if (edbtn) {

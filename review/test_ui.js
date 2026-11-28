@@ -19,21 +19,24 @@ const build2=async p=>{await p.click('#goBtn');await p.waitForTimeout(800);retur
 let p=await page();ok(p.errs.length===0,'загрузка: '+p.errs.join('|'));
 await build(p);
 let n=await p.evaluate(()=>document.querySelectorAll('#out table tr').length);ok(n>20,'таблица плана строится, строк '+n);
-ok(await p.evaluate(()=>!document.getElementById('jsonBtn').disabled),'jsonBtn активна');
+ok((await state(p)).err==='','построение без сообщения об ошибке');
+ok(await p.locator('#htmlBtn').isEnabled(),'скачивание HTML доступно');
+ok(await p.locator('#printBtn').isEnabled(),'печать доступна');
 ok(p.errs.length===0,'построение по умолчанию: '+p.errs.join('|'));
-// 2. скачать JSON, проверить структуру
-const [dl]=await Promise.all([p.waitForEvent('download'),p.click('#jsonBtn')]);const jf=path.join(OUT,'plan.json');await dl.saveAs(jf);
+// 2. скачать HTML плана
+const [dh]=await Promise.all([p.waitForEvent('download'),p.click('#htmlBtn')]);const hf=path.join(OUT,'plan.html');await dh.saveAs(hf);
+const p2=await page();p2.errs=[];await p2.goto('file://'+hf);await p2.waitForTimeout(600);
+ok(p2.errs.length===0,'HTML плана без ошибок: '+p2.errs.join('|'));
+ok(await p2.evaluate(()=>document.body.innerText.length>2000),'HTML плана содержит текст');
+// 3. скачать JSON из HTML плана, проверить структуру
+const [dl]=await Promise.all([p2.waitForEvent('download'),p2.getByRole('button',{name:'экспорт plan.json для Garmin'}).click()]);
+const jf=path.join(OUT,'plan.json');await dl.saveAs(jf);
 const J=JSON.parse(fs.readFileSync(jf,'utf8'));ok(Array.isArray(J.workouts)&&J.workouts.length>50,'plan.json: тренировок '+(J.workouts||[]).length);
 const kinds={};J.workouts.forEach(w=>kinds[w.kind]=(kinds[w.kind]||0)+1);
 const badSteps=[];const chk=(st,w)=>st.forEach(s=>{if(s.t==='repeat'){if(!(s.n>0)||!Array.isArray(s.steps))badSteps.push(w.name+' repeat');else chk(s.steps,w);}else{if(!['warmup','interval','recovery','cooldown','rest','other'].includes(s.t))badSteps.push(w.name+' t='+s.t);if(!['time','distance','open','lap'].includes(s.end))badSteps.push(w.name+' end='+s.end);if(s.end!=='open'&&!(s.v>0))badSteps.push(w.name+' v='+s.v);}});
 J.workouts.filter(w=>w.kind==='run').forEach(w=>{if(!/^\d{4}-\d\d-\d\d$/.test(w.date))badSteps.push(w.name+' date '+w.date);chk(w.steps||[],w);});
 ok(badSteps.length===0,'структура шагов: '+badSteps.slice(0,5).join(' ; '));
 const dates=J.workouts.map(w=>w.date);ok(dates.every(d=>d>='2026-11-02'),'даты не раньше старта');
-// 3. HTML плана
-const [dh]=await Promise.all([p.waitForEvent('download'),p.click('#htmlBtn')]);const hf=path.join(OUT,'plan.html');await dh.saveAs(hf);
-const p2=await page();p2.errs=[];await p2.goto('file://'+hf);await p2.waitForTimeout(600);
-ok(p2.errs.length===0,'HTML плана без ошибок: '+p2.errs.join('|'));
-ok(await p2.evaluate(()=>document.body.innerText.length>2000),'HTML плана содержит текст');
 // 4. импорт plan.json обратно
 const p3=await page();await p3.setInputFiles('#importInput',jf);await p3.waitForTimeout(800);
 ok(p3.errs.length===0,'импорт plan.json: '+p3.errs.join('|'));

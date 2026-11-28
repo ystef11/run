@@ -162,6 +162,11 @@
     width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:4px;font:inherit;background:#fff;}
   .fld .hint{font-size:11px;color:var(--muted);margin-top:3px;}
   .fld.wide{grid-column:1/-1;}
+  .run-days{border:0;padding:0;margin:0;min-width:0;}
+  .run-days legend{padding:0;color:var(--muted);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:700;}
+  .run-days-list{display:flex;flex-wrap:wrap;gap:4px 14px;}
+  .run-days .run-days-list label{display:flex;align-items:center;gap:4px;min-height:28px;margin:0;color:var(--ink);font-size:13px;letter-spacing:normal;text-transform:none;font-weight:400;}
+  .run-days input{margin:0;accent-color:var(--accent);}
   .volrow{display:flex;gap:8px;}
   .volrow input{flex:1;}
   .volrow select{width:110px;}
@@ -354,6 +359,19 @@
           </div>
           <div class="hint" style="padding-bottom:12px">Кросс расставляется вместе с бегом по шаблону недели. «Авто»: лёгкая аэробная — в день отдыха после тяжёлого дня (один полный выходной остаётся), иначе второй тренировкой в лёгкий день; интенсивная — второй тренировкой в день качественной; силовая — как силовые. Отмеченные дни — обязательны: качественные подстраиваются под них. Нагрузка кросса входит в ACWR; интенсивный кросс расходует бюджет Z3+Z4. В окне восстановления и за 1–2 дня до старта интенсивный кросс становится лёгким; в неделю старта — только восстановительный. «Авто» и дни недели можно комбинировать</div>
         </details></div>
+      <fieldset class="fld wide run-days" id="runDays" aria-describedby="runDaysHint">
+        <legend>Доступные дни бега</legend>
+        <div class="run-days-list">
+          <label><input type="checkbox" value="0" checked> Пн</label>
+          <label><input type="checkbox" value="1" checked> Вт</label>
+          <label><input type="checkbox" value="2" checked> Ср</label>
+          <label><input type="checkbox" value="3" checked> Чт</label>
+          <label><input type="checkbox" value="4" checked> Пт</label>
+          <label><input type="checkbox" value="5" checked> Сб</label>
+          <label><input type="checkbox" value="6" checked> Вс</label>
+        </div>
+        <div class="hint goalOnly" id="runDaysHint">Даты главного и промежуточных стартов сохраняются.</div>
+      </fieldset>
       <div class="fld"><label>День длинной</label><select id="longDow"><option value="">(Авто) = день старта</option><option value="0">Пн</option><option value="1">Вт</option><option value="2">Ср</option><option value="3">Чт</option><option value="4">Пт</option><option value="5">Сб</option><option value="6" selected>Вс</option></select><div class="hint">по умолчанию — воскресенье</div></div>
     </div>
   </section>
@@ -491,6 +509,9 @@ function weeksTo(startISO,goalISO){return Math.floor(dDiff(dParse(goalISO),toMon
 // дата старта по числу недель: воскресенье последней недели плана
 function goalByWeeks(startISO,w){return dISO(dAdd(toMonday(dParse(startISO)),w*7-1));}
 const DOW=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const WEEK_DAYS=DOW.map((_,day)=>day);
+const availableRunDays=days=>Array.isArray(days)?WEEK_DAYS.filter(day=>days.includes(day)):WEEK_DAYS;
+const RUN_DAYS_ERROR='Отметьте хотя бы один доступный день бега.';
 const MON=['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'];
 function fmtDM(d){return `${d.getDate()} ${MON[d.getMonth()]}`;}
 
@@ -856,6 +877,10 @@ function buildPlan(cfgIn){
   const leadDays=dISO(start)===cfg.startISO?0:dDiff(dParse(cfg.startISO),start);
   const deload=DELOAD_NAMES[cfg.deload]?cfg.deload:'need';
   const lpm=cfg.lpm&&cfg.lpm.easy>0?cfg.lpm:null;
+  const runDays=availableRunDays(cfg.runDays);
+  if(!runDays.length)return {error:RUN_DAYS_ERROR};
+  const restricted=runDays.length<7, canRun=day=>runDays.includes(day);
+  const minRuns=Math.min(3,runDays.length);
   const longDow0=(cfg.longDow==null||cfg.longDow===''||!Number.isFinite(+cfg.longDow))?(raceD.getDay()+6)%7:clamp(Math.round(+cfg.longDow),0,6);
   const gpk=goalDist>0?(+cfg.elevGain||0)/(goalDist/1000):0;
   const hilly=!!cfg.localHills||gpk>=8, hillTier=gpk>=40?2:gpk>=20?1:0;
@@ -874,8 +899,10 @@ function buildPlan(cfgIn){
   for(let z=tune.length-1;z>=0;z--)if(dDiff(raceD,tune[z].d)<=recoveryDaysAfter(tune[z].dist)){
     notes.push(`Промежуточный старт ${fmtDM(tune[z].d)} убран: после него нужно ${recoveryDaysAfter(tune[z].dist)} лёгких дн. (1 день на 3 км, Дэниелс), а до главного старта меньше.`);tune.splice(z,1);}
   if(!isUltra&&cfg.autoTest!==false&&N>=8&&!tune.some(t=>{const dd=dDiff(raceD,t.d);return dd>=10&&dd<=35;})){
-    const testDist=goalDist<=10000?5000:10000, td=dAdd(raceD,-21);
-    if(td>dParse(cfg.startISO)&&dDiff(raceD,td)>recoveryDaysAfter(testDist)){tune.push({d:td,dist:testDist,auto:true});tune.sort((a,b)=>a.d-b.d);
+    const testDist=goalDist<=10000?5000:10000;
+    const td=[21,22,20,23,19,24,18].map(n=>dAdd(raceD,-n)).find(date=>
+      canRun((date.getDay()+6)%7)&&date>dParse(cfg.startISO)&&dDiff(raceD,date)>recoveryDaysAfter(testDist));
+    if(td){tune.push({d:td,dist:testDist,auto:true});tune.sort((a,b)=>a.d-b.d);
       notes.push(`Добавлен контрольный тест ${distName(testDist)} за ~${Math.round(dDiff(raceD,td)/7)} нед. до старта (самостоятельно, без регистрации): по нему уточните VDOT и темпы.`);}
   }
   tune.filter(t=>!t.auto&&t.d.getDay()!==raceD.getDay()).forEach(t=>notes.push(`Промежуточный старт ${fmtDM(t.d)} (${DOW[(t.d.getDay()+6)%7]}) не в день недели главного старта (${DOW[(raceD.getDay()+6)%7]}): лучше назначить его на ${DOW[(raceD.getDay()+6)%7]} — ритм недели не собьётся.`));
@@ -922,10 +949,10 @@ function buildPlan(cfgIn){
   if(cfg.preCtx==='transition'&&cfg.transPeakVol>0&&cfg.transWeeksAgo!=null&&cfg.transWeeksAgo<=1)histKm[1-cfg.transWeeksAgo]=+cfg.transPeakVol;
 
   // ---------- шаг 5: лимиты ----------
-  const runsFixed=cfg.runsAuto||!(+cfg.runs>0)?null:clamp(+cfg.runs,3,12);
-  const dayCap=Math.max(lvl.idx===0?5:lvl.idx>=3?7:6,Math.min(7,runsFixed||0));// заданное вручную число пробежек выше предела уровня — до 7 дней
+  const runsFixed=cfg.runsAuto||!(+cfg.runs>0)?null:clamp(+cfg.runs,minRuns,12);
+  const dayCap=Math.min(runDays.length,Math.max(lvl.idx===0?5:lvl.idx>=3?7:6,Math.min(7,runsFixed||0)));// заданное вручную число пробежек выше предела уровня — до 7 дней
   // поправка на частоту (3.5): n — привычное число пробежек (или ручное), в плане фиксировано; при n < 6 процентные лимиты × 6/n
-  const runs0=clamp(Math.round(curMin/RUN_AVG_MIN),3,dayCap), nFreq=runsFixed||runs0, kf=nFreq<6?6/nFreq:1;
+  const runs0=clamp(Math.round(curMin/RUN_AVG_MIN),minRuns,dayCap), nFreq=runsFixed||runs0, kf=nFreq<6?6/Math.max(3,nFreq):1;
   const shOf=ph=>ph==='I'?[1,0,0]:shares;
   const wkmOf=(W,R,ph)=>W*kmPerMin(shOf(ph),zonePacesR(R,goalDist));
   const isMU=goalDist>=42195;
@@ -1050,7 +1077,7 @@ function buildPlan(cfgIn){
     const runCount=()=>days.reduce((a,d)=>a+d.items.filter(x=>x.kind==='run').length,0);
     let used=0;
     const addRun=(di,item,role)=>{days[di].items.push(item);days[di].role=days[di].role||role;used+=sesMin(item.steps,R);};
-    const rw=o.runs||3;
+    const rw=o.runs??3;
     // ---- неделя главного старта (3.5): старт, выезд, отдых, настройка, лёгкие ----
     if(i===N-1){
       const raceDi=(raceD.getDay()+6)%7, GP=win(goalPace,PW.race);
@@ -1060,11 +1087,11 @@ function buildPlan(cfgIn){
           else if(goalDist>=42195)stps=[warm(10),st('interval','distance',42195,PCT(GP),`Марафон ${fmtP(goalPace)}`)];
           else stps=[warm(goalDist>=21097?10:15),strides(3,R),st('interval','distance',goalDist,PCT(GP),`${GM.short} ${fmtP(goalPace)}`),cool(goalDist>=21097?5:10)];
           days[di].items.push({kind:'run',z:'race',name:`ГЛАВНЫЙ СТАРТ ${GM.raceName} ${fmtT(endGoal)}`,steps:stps});days[di].role='race';}
-        else if(dd===1)addRun(di,{kind:'run',z:'easy',name:'Лёгкий выезд перед стартом',steps:[easyS(20),strides(3,R)]},'pre');
+        else if(dd===1&&canRun(di)&&(!restricted||rw>=2))addRun(di,{kind:'run',z:'easy',name:'Лёгкий выезд перед стартом',steps:[easyS(20),strides(3,R)]},'pre');
         else if(dd===2){days[di].role='rest';}
-        else if(dd===5)addRun(di,Object.assign({kind:'run'},setupItem(R,days[di].flag&&days[di].flag.rec)),'q');
+        else if(dd===5&&canRun(di)&&(!restricted||rw>=3||(rw>=2&&!canRun(raceDi-1))))addRun(di,Object.assign({kind:'run'},setupItem(R,days[di].flag&&days[di].flag.rec)),'q');
       }
-      const free=[];for(let di=0;di<7;di++)if(!days[di].role)free.push(di);
+      const free=[];for(let di=0;di<7;di++)if(canRun(di)&&!days[di].role)free.push(di);
       const nEasy=Math.min(free.length,Math.max(0,rw-days.filter(d=>d.role==='pre'||d.role==='q'||d.role==='race').length));
       const capE=Math.max(30,prog.taperEasy||45), each=nEasy>0?clamp(Math.round((W-used)/nEasy/5)*5,30,capE):0;
       const lo=used+nEasy*30, hi=used+nEasy*capE;
@@ -1078,6 +1105,7 @@ function buildPlan(cfgIn){
     let qSpent=0,cMid=0,cUp=0;
     const consume=steps=>{const c=consumeOf(steps,R);cMid+=c[0];cUp+=c[1];};
     const tw=tuneWeek[i];
+    let prepSlots=rw-days.filter(d=>!d.role&&d.flag?.race).length;
     for(let di=0;di<7;di++){if(days[di].role)continue;const f=days[di].flag;if(!f)continue;
       if(f.race){const t=f.race,predT=Math.round(timeAtV(t.dist,trV(t.dist,i))),pp=predT/(t.dist/1000);
         const stps=[warm(15),strides(3,R),st('interval','distance',t.dist,PCT(win(pp,PW.race)),`${t.auto?'Тест':'Гонка'} ${distName(t.dist)}`)];
@@ -1085,9 +1113,14 @@ function buildPlan(cfgIn){
         addRun(di,{kind:'run',z:'race',name:`${t.auto?'КОНТРОЛЬНЫЙ ТЕСТ':'СТАРТ'} ${distName(t.dist)} ${fmtT(predT)}`,steps:stps,fixed:1,
           note:`Ориентир по текущей форме: ≈${fmtT(predT)} (${fmtP(pp)}/км). После старта — ${recoveryDaysAfter(t.dist)} лёгких дн.; обновите VDOT по результату.`},'race');
         days[di].hard=true;qSpent++;consume(stps);}
-      else if(f.pre===1)addRun(di,{kind:'run',z:'easy',name:'Лёгкий выезд перед стартом',steps:[easyS(20),strides(3,R)],fixed:1},'pre');
+      else if(f.pre===1&&canRun(di)&&(!restricted||prepSlots>0)){
+        addRun(di,{kind:'run',z:'easy',name:'Лёгкий выезд перед стартом',steps:[easyS(20),strides(3,R)],fixed:1},'pre');
+        prepSlots--;
+      }
       else if(f.pre===2)days[di].role='prerest';
-      else if(f.setup&&!(o.fixed&&runCount()+1>rw)){const rec=!!f.rec,t=setupItem(R,rec,W,ph);
+      else if(f.setup&&canRun(di)&&(restricted?prepSlots>0:!(o.fixed&&runCount()+1>rw))){
+        prepSlots--;
+        const rec=!!f.rec,t=setupItem(R,rec,W,ph);
         addRun(di,Object.assign({kind:'run',setup:1,fixed:1},t),t.z!=='easy'?'setup':'easyfix');
         if(t.z!=='easy'){days[di].hard=true;qSpent++;consume(t.steps);}}
     }
@@ -1108,8 +1141,9 @@ function buildPlan(cfgIn){
     const useCarry=type===''||type==='A';
     const poolMid=tMid+(useCarry?prog.carryMid:0), poolUp=tUp+(useCarry?prog.carryUp:0);
     const fixedRunN=runCount();
-    const qRuns=Math.min(rw,days.filter(d=>!['before','after','prerest'].includes(d.role)).length+(o.dbl||0));
-    const qBud=ph==='I'?0:(qRuns<=3||o.q1?1:qRuns>=7?3:2);
+    const qRuns=Math.min(rw,days.filter((d,di)=>(canRun(di)||d.role==='race')&&!['before','after','prerest'].includes(d.role)).length+(o.dbl||0));
+    const qBud0=ph==='I'?0:(qRuns<=3||o.q1?1:qRuns>=7?3:2);
+    const qBud=restricted?Math.max(qBud0,qSpent+days.filter(d=>d.k2).length):qBud0;
     // ---- длинная ----
     const capL=longCapFor(lead>0?Wt:W,R,ph);
     const capLkm=longKmCap(lead>0?Wt:W,R,ph);
@@ -1122,15 +1156,15 @@ function buildPlan(cfgIn){
     const Lnom=L;
     let Weff=W;
     // день длинной: longDow, при соседстве с тяжёлым фиксированным занятием — ближайший допустимый
-    const nextHard=(()=>{const f=flagAt(dAdd(wStart,7));return !!(f&&(f.race||f.setup||f.main))||(i+1===N-1&&!isUltra&&dDiff(raceD,dAdd(wStart,7))===5)||(i+1<N&&phaseOf(i+1)!=='I'&&crossList.some(c=>c.cls==='K2'&&(c.days||[]).some(dj=>+dj===0)));})();
+    const nextHard=(()=>{const f=flagAt(dAdd(wStart,7));return !!(f&&(f.race||f.main||f.setup&&canRun(0)))||(canRun(0)&&i+1===N-1&&!isUltra&&dDiff(raceD,dAdd(wStart,7))===5)||(i+1<N&&phaseOf(i+1)!=='I'&&crossList.some(c=>c.cls==='K2'&&(c.days||[]).some(dj=>+dj===0)));})();
     const prevHard=!!o.prevHard;
     const adjFixedHard=d=>(d>0&&days[d-1].hard)||(d<6&&days[d+1].hard)||(d===0&&prevHard)||(d===6&&nextHard);
-    const okLongDay=d=>!days[d].role&&!(days[d].flag&&days[d].flag.rec)&&!days[d].hard&&!adjFixedHard(d);
+    const okLongDay=d=>canRun(d)&&!days[d].role&&!(days[d].flag&&days[d].flag.rec)&&!days[d].hard&&!adjFixedHard(d);
     let Lcands=[];
     const ld0=days[longDow0];
-    const noLong=(ld0.role==='race')||(ld0.flag&&ld0.flag.rec)||(tw&&tw.dist>=21097)||L<30||fixedRunN>=rw;
+    const noLong=(!restricted&&(ld0.role==='race'||ld0.flag&&ld0.flag.rec))||(tw&&tw.dist>=21097)||L<30||fixedRunN>=rw;
     if(!noLong){if(okLongDay(longDow0))Lcands=[longDow0];
-      else Lcands=[0,1,2,3,4,5,6].filter(okLongDay).sort((x,y)=>Math.abs(x-longDow0)-Math.abs(y-longDow0)||x-y);}
+      else Lcands=runDays.filter(okLongDay).sort((x,y)=>Math.abs(x-longDow0)-Math.abs(y-longDow0)||x-y);}
     if(!Lcands.length)L=0;
     // откат А (шаг 3, п. 4): длинная = 65% прошлой, остальное как в неделе роста — объём недели меньше на разницу
     if(type==='A'&&L>0){const LA=Math.min(L,r5(WAVE.aMul*prog.lastLong));Weff=W-(L-LA);L=LA;}
@@ -1254,7 +1288,7 @@ function buildPlan(cfgIn){
       const recCap=Math.max(30,r5(8*R.easy[1]/60)), Rmax=Math.max(30,Math.min(recCap,Emax));
       const Dday=Lact>0?Math.max(Lact,Emax):Emax;
       const winCap=f=>{const k=f.k||1,n=f.n||1;return Math.min(Emax,Math.round((WIN_CAP0+(WIN_CAP1-WIN_CAP0)*(n>1?(k-1)/(n-1):1))/5)*5);};
-      const winDays=[0,1,2,3,4,5,6].filter(d=>!dd[d].role&&dd[d].flag&&dd[d].flag.rec).sort((x,y)=>y-x);
+      const winDays=runDays.filter(d=>!dd[d].role&&dd[d].flag&&dd[d].flag.rec).sort((x,y)=>y-x);
       const nWin=Math.min(winDays.length,Math.max(0,nEasyT-nD));
       const winSel=winDays.slice(0,nWin).sort((x,y)=>x-y);
       const singles=nEasyT-nD-nWin;
@@ -1298,7 +1332,7 @@ function buildPlan(cfgIn){
       winE.forEach(x=>{dd[x.r.di].win=true;});
       const baseRun=dd.map(d=>d.items.filter(x=>x.kind==='run').length+(d.win?1:0));
       const baseLoad=dd.map((d,di)=>d.items.reduce((a,x)=>a+(x.kind==='run'?loadOf(x):x.kind==='cross'?x.mins*crossLpm(x.cls):0),0)+winE.filter(x=>x.r.di===di).reduce((a,x)=>a+loadOf(x.item),0));
-      const freeD=d=>!dd[d].role&&!dd[d].win&&!(dd[d].flag&&dd[d].flag.rec);
+      const freeD=d=>canRun(d)&&!dd[d].role&&!dd[d].win&&!(dd[d].flag&&dd[d].flag.rec);
       const qSpentFixed=qSpent+(sp.lq?1:0)+(sp.mq?1:0);
       let best=null,bestKey=null;
       const LcList=Litem?Lcands:[null];
@@ -1355,7 +1389,7 @@ function buildPlan(cfgIn){
         const placeRest=(md)=>{
           const S=[0,1,2,3,4,5,6].filter(d=>freeD(d)&&!occ[d]);
           const nS=sE.length+sR.length;if(S.length<nS)return;
-          const fixedDays=[0,1,2,3,4,5,6].filter(d=>baseRun[d]>0||occ[d]).length;
+          const fixedDays=runDays.filter(d=>baseRun[d]>0||occ[d]).length;
           if(fixedDays+nS>dayCap)return;
           for(const cmb of combos(S,nS))for(const rset of combos(cmb,sR.length)){
             const Ed=cmb.filter(d=>!rset.includes(d)),Rd=rset;
@@ -1379,7 +1413,7 @@ function buildPlan(cfgIn){
         const recQ=j=>{
           if(j===qItems.length){placeM();return;}
           for(let d=0;d<7;d++){
-            const pair=dd[d].k2&&!dd[d].role&&!occ[d]&&baseRun[d]===0;
+            const pair=canRun(d)&&dd[d].k2&&!dd[d].role&&!occ[d]&&baseRun[d]===0;
             // запасной шаблон: Q накануне L, если при строгом правиле размещения нет (5.6.3)
             const qBeforeL=relaxQL&&Ld!=null&&d===Ld-1&&!H[d]&&!(d>0&&H[d-1])&&!(d===0&&prevHard)&&!occ[d]&&freeD(d);
             if(!pair&&!qBeforeL&&(!freeD(d)||occ[d]||!canHard(d)))continue;
@@ -1481,7 +1515,7 @@ function buildPlan(cfgIn){
   // ---------- шаг 5, п. 9: число пробежек ----------
   const buildWeek=(i,Wt,type,pk,rMax,prev,rMin)=>{
     const cw=(T,d,rx,q1)=>composeWeek(i,Wt,type,{runs:T,dbl:d,relax:rx,q1,peak:pk,prevHard:prev.hard,prevLong:prev.long,prevLoad:prev.load,fixed:!!runsFixed});
-    const top=clamp(rMax||12,3,12);
+    const top=clamp(rMax||12,minRuns,12);
     let best=null;const better=w=>!w.fail&&(!best||(w.cap>best.cap+0.5));
     const run=(Tmin,Tmax)=>{
       let lastT=null,relaxed=false;
@@ -1495,13 +1529,19 @@ function buildPlan(cfgIn){
       return null;};
     let wk;
     if(runsFixed){// ручное число: одиночные пробежки до предела дней, остальное — вторые; нет размещения — меньше, с примечанием
-      for(let T=Math.min(runsFixed,top);T>=3&&!wk;T--){
-        for(let d=0;d<=T-3&&!wk;d++){const w=cw(T,d,0);if(w.fail)continue;wk=w.ok?w:(()=>{const w1=cw(T,d,1);return w1.ok?w1:(w1.cap>w.cap?w1:w);})();}
+      for(let T=Math.min(runsFixed,top);T>=minRuns&&!wk;T--){
+        for(let d=0;d<=T-minRuns&&!wk;d++){const w=cw(T,d,0);if(w.fail)continue;wk=w.ok?w:(()=>{const w1=cw(T,d,1);return w1.ok?w1:(w1.cap>w.cap?w1:w);})();}
         if(wk&&T<runsFixed)wk.runsCut=T;}}
-    else wk=run(clamp(rMin||3,3,top),top)||best;
-    if(!wk)wk=cw(3,0,1);
+    else wk=run(clamp(rMin??minRuns,minRuns,top),top)||best;
+    if(!wk)wk=cw(minRuns,0,1);
+    if(restricted&&wk.fail){
+      for(let T=minRuns-1;T>=0;T--){
+        const w=cw(T,0,1);
+        if(!w.fail){wk=w;if(runsFixed)wk.runsCut=T;break;}
+      }
+    }
     // в неделе вышло 3 пробежки при большем допуске — бюджет качественных как при 3 пробежках
-    if(wk&&!wk.fail&&wk.runs<=3&&(wk.picks||[]).length>=1&&wk.days.filter(d=>d.items.some(x=>x.kind==='run'&&(x.z==='race'||isQZ(x)||x.qml||/из них/.test(x.name)))).length>1){let bw=null;for(const T of (runsFixed?[3]:[Math.min(4,dayCap),3]))for(const rx of [0,1]){if(bw&&bw.ok)break;const w=composeWeek(i,Wt,type,{runs:T,dbl:0,relax:rx,q1:true,peak:pk,prevHard:prev.hard,prevLong:prev.long,prevLoad:prev.load,fixed:!!runsFixed});if(w.fail)continue;if(w.ok){bw=w;break;}if(!bw||w.cap>bw.cap+0.5)bw=w;}if(bw)wk=bw;}
+    if(wk&&!wk.fail&&wk.runs<=3&&(wk.picks||[]).length>=1&&wk.days.filter(d=>d.items.some(x=>x.kind==='run'&&(x.z==='race'||isQZ(x)||x.qml||/из них/.test(x.name)))).length>1){let bw=null;for(const T of (runsFixed?[wk.runs]:[Math.min(4,dayCap),wk.runs]))for(const rx of [0,1]){if(bw&&bw.ok)break;const w=composeWeek(i,Wt,type,{runs:T,dbl:0,relax:rx,q1:true,peak:pk,prevHard:prev.hard,prevLong:prev.long,prevLoad:prev.load,fixed:!!runsFixed});if(w.fail)continue;if(w.ok){bw=w;break;}if(!bw||w.cap>bw.cap+0.5)bw=w;}if(bw)wk=bw;}
     return wk;};
 
   // ---------- шаг 3: кривая по неделям — один проход ----------
@@ -1521,7 +1561,7 @@ function buildPlan(cfgIn){
       let rMaxB=null;const rMax0=raceAdj[i]&&lastRuns?lastRuns:null;
       const h3=loads.slice(-3).reduce((a,b)=>a+b,0);
       const leadLoad=i===0&&leadDays>0?hist[3]*leadDays/7:0, part=i===0&&leadDays>0?(7-leadDays)/7:1;
-      let rMin=raceAdj[i]?3:runsFl;
+      let rMin=raceAdj[i]?minRuns:runsFl;
       if(i<B){
         const growing=last<targetPeak*0.99;let w0;
         if(!tuneWeek[i]&&isDeloadWeek(deload,i,B,streak,growing)){type='down';
@@ -1560,7 +1600,7 @@ function buildPlan(cfgIn){
           if(Math.abs(Wt-W0)>=0.02*W0)s.raceFit={from:W0,to:Wt};}
         const c=make(Wt);wk=c.wk;tot=c.tot;}
       if(!raceAdj[i]&&!(leadDays&&i===0)){lastRuns=wk.runs;if(type!=='tune'&&type!=='down')runsFl=Math.min(dayCap,Math.max(runsFl,wk.runs));}
-      if(wk.runsCut)s.runsCut.push(i);
+      if(wk.runsCut!=null)s.runsCut.push(i);
       kmH.push(tot.wKm+(part<1?kmH[kmH.length-1]*(1-part):0));
       s.runs[i]=wk.runs;
       if(wk.short>=10&&type!=='race'&&!(leadDays&&i===0))s.short.push({i,min:wk.short,runs:wk.runs});
@@ -1612,9 +1652,9 @@ function buildPlan(cfgIn){
   const ps=runPass(targetPeak);
   // ---------- примечания (3.9) ----------
   if(ps.short.length){const mx=Math.max(...ps.short.map(x=>x.min)), wn=ps.short.map(x=>x.i+1);
-    notes.push(`⚠ В ${ps.short.length} нед. (${wn.join(', ')}) минуты недели не вмещаются ${runsFixed?`при ${runsFixed} пробежках в неделю`:'в предел дней бега по уровню 80/20 и вторые пробежки'} при лимитах Дэниелса — длинная ≤ 25–30% недели (у марафона и ультра — до 40%) и ≤ 150 мин, остальные пробежки не длиннее длинной: недобор до ${Math.round(mx)} мин. ${runsFixed?'Добавьте пробежку.':''}`.trim());}
+    notes.push(`⚠ В ${ps.short.length} нед. (${wn.join(', ')}) минуты недели не вмещаются ${runsFixed?`при ${runsFixed} пробежках в неделю`:restricted?'в доступные дни бега':'в предел дней бега по уровню 80/20 и вторые пробежки'} при лимитах Дэниелса — длинная ≤ 25–30% недели (у марафона и ультра — до 40%) и ≤ 150 мин, остальные пробежки не длиннее длинной: недобор до ${Math.round(mx)} мин. ${restricted?'Можно добавить доступный день.':runsFixed?'Добавьте пробежку.':''}`.trim());}
   if(ps.cut.length){const wn=ps.cut.map(x=>x.i+1);
-    notes.push(`Объём ${ps.cut.length} нед. (${wn.join(', ')}) ниже кривой: неделя вмещает только ${Math.round(Math.min(...ps.cut.map(x=>x.to/x.from))*100)}–${Math.round(Math.max(...ps.cut.map(x=>x.to/x.from))*100)}% её минут — ${runsFixed?`при ${runsFixed} пробежках в неделю (добавьте пробежку)`:'из-за дней старта, предстартового отдыха, окна восстановления и лимитов Дэниелса'}.`);}
+    notes.push(`Объём ${ps.cut.length} нед. (${wn.join(', ')}) ниже кривой: неделя вмещает только ${Math.round(Math.min(...ps.cut.map(x=>x.to/x.from))*100)}–${Math.round(Math.max(...ps.cut.map(x=>x.to/x.from))*100)}% её минут — ${runsFixed?`при ${runsFixed} пробежках в неделю (добавьте пробежку)`:restricted?'из-за доступных дней бега и лимитов нагрузки':'из-за дней старта, предстартового отдыха, окна восстановления и лимитов Дэниелса'}.`);}
   if(ps.runsCut.length)notes.push(`⚠ Для ${runsFixed} пробежек в неделю нет размещения в ${ps.runsCut.length} нед. (${ps.runsCut.map(i=>i+1).join(', ')}): там пробежек меньше.`);
   if(ps.raceFit)notes.push(`Неделя старта: объём ${Math.round(ps.raceFit.to)} мин вместо ${Math.round(ps.raceFit.from)} по кривой подводки — ${ps.raceFit.to<ps.raceFit.from?'неделя вмещает не больше (предстартовый выезд, настройка, лёгкие не длиннее подводящих недель)':'меньше не собрать (предстартовый выезд, настройка, лёгкие не короче 30 мин)'}.`);
   const QNAME={thr:'порог',vo2:'МПК',spd:'скорость и экономичность',end:'длительная работа'};
@@ -1623,7 +1663,7 @@ function buildPlan(cfgIn){
   Object.keys(ps.skip).forEach(k=>{const [q,why]=k.split('|');notes.push(`Качество «${QNAME[q]}» пропущено в нед. ${[...new Set(ps.skip[k])].join(', ')}: ${WHY[why]||WHY.slot}; интервал поддержания может быть превышен.`);});
   const qWeeks=ps.qWeeks, qMissW=ps.qMissW;
   {const qs=['thr','vo2','spd','end'].filter(q=>ps.dose[q]);if(qs.length)notes.push('Дозы по назначениям (тренировок): '+qs.map(q=>`${QNAME[q]} — развивающих ${ps.dose[q].dev}, поддерживающих ${ps.dose[q].maint}, в восстановлении и подводке ${ps.dose[q].hold}`).join('; ')+'.');}
-  const recRuns=runsFixed||Math.max(3,...ps.runs.filter((r,i)=>i<B&&r>0));
+  const recRuns=runsFixed||Math.max(minRuns,...ps.runs.filter((r,i)=>i<B&&r>0));
   if(peakIdx>=0&&types[peakIdx]===''){types[peakIdx]='peak';weeks[peakIdx].type='peak';}
   const PH={I:'Фаза I: база',II:'Фаза II: повторы',III:'Фаза III: интервалы',IV:'Фаза IV: порог и специфика'};
   weeks.forEach(w=>{w.phase=w.type==='race'?'Неделя старта':w.type==='taper'?'Подводка':w.type==='down'?'Неделя восстановления · '+PH[w.ph]:w.type==='A'?'Откат длинной · '+PH[w.ph]:w.type==='tune'?'Промежуточный старт · '+PH[w.ph]:w.type==='peak'?'Пиковая · '+PH[w.ph]:PH[w.ph];});
@@ -1725,14 +1765,19 @@ function offEasySec(ltPace){if(ltPace>0){const vd=vdot(3600/ltPace*1000,3600);re
 function buildOffseasonPlan(cfgIn){
   const cfg=cfgIn||{};
   if(!cfg.startISO)return {error:'Укажите дату начала плана.'};
+  const runDays=availableRunDays(cfg.runDays);
+  if(!runDays.length)return {error:RUN_DAYS_ERROR};
+  const restricted=runDays.length<7;
   const exp=cfg.exp||'inter';
   const volUnit=cfg.volUnit||'km';
-  const wantLong=(cfg.longDow==null)?null:clamp(+cfg.longDow,0,6);
+  const preferredLong=cfg.longDow==null?null:clamp(+cfg.longDow,0,6);
+  const wantLong=preferredLong==null||!restricted?preferredLong:
+    runDays.reduce((best,day)=>Math.abs(day-preferredLong)<Math.abs(best-preferredLong)?day:best);
   const OFF_EASY_SEC=offEasySec(cfg.ltPace);
   const curVolRaw=(+cfg.curVol)>0?+cfg.curVol:0;
   const curVolKm=curVolRaw>0?(volUnit==='h'?Math.round(curVolRaw*3600/OFF_EASY_SEC):curVolRaw):0;
   const totalWeeks=clamp(Math.round(+cfg.owWeeks)||recommendOffseasonWeeks(exp,curVolKm),2,8);
-  const maintVolKm=Math.max(6,Math.round(+cfg.peakVol)||recommendOffseasonVolume(curVolKm));
+  const targetVolKm=Math.max(6,Math.round(+cfg.peakVol)||recommendOffseasonVolume(curVolKm));
   const runsPerWeek=clamp(Math.round(+cfg.runs)||offseasonRunsPerWeek(exp,curVolKm),1,7);
   const strPerWeek=(cfg.strength!=null&&cfg.strength!==''&&!isNaN(+cfg.strength))?clamp(+cfg.strength,0,3):offseasonStrengthPerWeek(exp);
   const subPhases=offseasonSubPhases(totalWeeks);
@@ -1741,13 +1786,17 @@ function buildOffseasonPlan(cfgIn){
   const STR_SETS={intro:[OFF_INTRO_A,OFF_INTRO_B],max:(exp==='novice'?[OFF_MAX_A,OFF_MAX_B]:[OFF_MAX_A,OFF_MAX_B,OFF_MAX_C]),power:[OFF_POWER_A,OFF_POWER_B]};
   const PHLABEL={intro:'Втягивание',max:'Максимальная сила',power:'Сила-мощность'};
   let STR_DOW=({0:[],1:[2],2:[0,3],3:[0,2,4]})[strPerWeek]||[0,3];
-  if(wantLong!=null&&STR_DOW.includes(wantLong)){
+  if(restricted){
+    const strengthOrder=[...new Set([...STR_DOW,3,0,5,1,4,2,6])].filter(day=>day!==wantLong);
+    STR_DOW=[...strengthOrder.filter(day=>!runDays.includes(day)),
+      ...strengthOrder.filter(day=>runDays.includes(day))].slice(0,strPerWeek);
+  }else if(wantLong!=null&&STR_DOW.includes(wantLong)){
     STR_DOW=STR_DOW.filter(d=>d!==wantLong);
     const candOrder=[3,0,5,1,4,2,6];
     const repl=candOrder.find(d=>d!==wantLong&&!STR_DOW.includes(d));
     if(repl!=null)STR_DOW=STR_DOW.concat([repl]).sort((a,b)=>a-b);
   }
-  let freeDow=[0,1,2,3,4,5,6].filter(d=>!STR_DOW.includes(d));
+  const freeDow=runDays.filter(d=>!STR_DOW.includes(d));
   const pickRunDow=n=>{ n=Math.min(n,freeDow.length); if(n<=0)return [];
     const step=freeDow.length/n; const set=new Set();
     for(let i=0;i<n;i++)set.add(freeDow[Math.min(freeDow.length-1,Math.round(i*step))]);
@@ -1762,6 +1811,8 @@ function buildOffseasonPlan(cfgIn){
   }
   const longDow=(wantLong!=null&&runDow.includes(wantLong))?wantLong:(runDow.length?runDow[0]:null);
   const strideDow=runDow.length>1?runDow[runDow.length-1]:null;
+  const refRuns=Math.max(runsPerWeek,offseasonRunsPerWeek(exp,curVolKm));
+  const maintVolKm=restricted?Math.round(targetVolKm*Math.min(1,runDow.length/refRuns)):targetVolKm;
   let strCounter=0;
   const weeks=[], workouts=[];
   for(let wi=0; wi<totalWeeks; wi++){
@@ -1804,8 +1855,10 @@ function buildOffseasonPlan(cfgIn){
     });
     weeks.push({n:wi+1,start:weekStart,end:dAdd(weekStart,6),phase:sub,phaseLabel:PHLABEL[sub],km:wkVol,days});
   }
-  const analysis={totalWeeks,maintVolKm,curVolKm,runsPerWeek,strPerWeek,exp,subPhases,
-    notes:(curVolRaw>0&&maintVolKm>=curVolKm)?['Заданный/рекомендованный поддерживающий объём не ниже текущего — если это межсезонье после насыщенного цикла, стоит снизить объём вручную.']:[]};
+  const notes=[];
+  if(maintVolKm<targetVolKm)notes.push('Объём снижен с учётом доступных дней бега.');
+  if(curVolRaw>0&&maintVolKm>=curVolKm)notes.push('Заданный/рекомендованный поддерживающий объём не ниже текущего — если это межсезонье после насыщенного цикла, стоит снизить объём вручную.');
+  const analysis={totalWeeks,maintVolKm,curVolKm,runsPerWeek:runDow.length,strPerWeek,exp,subPhases,notes};
   return {weeks,workouts,analysis,cfg,start};
 }
 
@@ -1822,7 +1875,8 @@ function classifyRec(w){ if(w.kind==='cross')return 'cross';
   if(/МПК|Порог|Темп|МР|Интервал|Настройк|Освежающ|Остр|Заострен|Фартлек|Круизн|Повтор|Быстр|Ступен|Стабильн|Горк|Подъ[её]м|Экономичн/i.test(n))return 'quality';
   return 'easy';
 }
-function adaptRecovery(list, fromISO, weeks, reason){
+function adaptRecovery(list, fromISO, weeks, reason, runDays){
+  const allowed=availableRunDays(runDays);
   const from=dParse(fromISO), endWin=dAdd(from, weeks*7);
   const impact=(reason==='shin'||reason==='achilles'||reason==='postrace');
   const kf=impact?0.8:1;
@@ -1857,6 +1911,7 @@ function adaptRecovery(list, fromISO, weeks, reason){
     const orig=Math.round(sesMinNoR(w.steps)||0);
     let mins, rec=false, title;
     if(cls==='long'){ mins=Math.min(orig||longCap(ri), longCap(ri)); title='Длинная (возврат) '+hm(mins); softLong++; }
+    else if(cls==='race'&&!allowed.includes((d.getDay()+6)%7)){raceHit++;return;}
     else if(cls==='race'){ mins=Math.min(orig||easyCap(ri), easyCap(ri)); title='Лёгкий (старт снят на возврат)'; raceHit++; converted++; }
     else if(cls==='quality'){ mins=Math.min(orig||easyCap(ri), easyCap(ri)); title='Лёгкий (возврат)'; converted++; }
     else if(cls==='rec'){ mins=Math.min(orig||recCap(ri), recCap(ri)); rec=true; title='Восстановительный'; }
@@ -2138,6 +2193,34 @@ function saveModal(){
 }
 function fillForm(cfg){
   cfg=cfg||{};
+  const runDays=availableRunDays(cfg.runDays);
+  const isOff=cfg.planMode==='offseason';
+  $('planMode').value=isOff?'offseason':'goal';
+  updatePlanModeUI();
+  $('runDays').querySelectorAll('input').forEach(input=>{input.checked=runDays.includes(+input.value);});
+  syncRunsOptions(isOff?1:Math.max(1,Math.min(3,runDays.length)));
+  if(isOff){
+    $('startD').value=cfg.startISO;
+    $('age').value=cfg.age||38;
+    $('ltpace').value=cfg.ltPace?fmtP(cfg.ltPace):'';
+    ltpaceTouched=!!cfg.ltPace;
+    $('exp').value=cfg.exp||'inter';
+    $('curVol').value=cfg.curVol??'';
+    $('volUnit').value=cfg.volUnit||'km';
+    $('owWeeks').value=cfg.owWeeks??'';
+    $('peakVol').value=cfg.peakVol??'';
+    $('runs').value=cfg.runs??'';
+    $('strength').value=cfg.strength??'';
+    $('tag').value=cfg.tag||'[OFF]';
+    $('longDow').value=cfg.longDow??'';
+    owWeeksTouched=!!cfg.owWeeks;
+    peakTouched=!!cfg.peakVol;
+    runsTouched=!!cfg.runs;
+    strTouched=cfg.strength!=null;
+    tagTouched=!!cfg.tag;
+    recalcEstimate();
+    return;
+  }
   const gd=cfg.goalDist||42195;
   $('goalDist').value=gd; $('goalD').value=cfg.goalISO||cfg.marathonISO||'';
   $('tgtGoal').value=fmtT(cfg.tgtGoal||(gd===10000?cfg.tgt10:gd===21097?cfg.tgt21:cfg.tgtMar)||0); tgtTouched=cfg.tgtGoalManual!==false;
@@ -2171,6 +2254,7 @@ function fillForm(cfg){
 }
 function hasFullCfg(c){
   if(!c)return false;
+  if(c.planMode==='offseason')return !!c.startISO;
   const hasStart=!!c.startISO;
   const hasGoalDate=!!(c.goalISO||c.marathonISO);
   const hasResult=(c.results&&c.results.length)||c.cur10||c.curMar;
@@ -2343,6 +2427,8 @@ function resetPlanParamsTouched(){peakTouched=false; runsTouched=false; strTouch
   $('ltpace').addEventListener('input',()=>{ltpaceTouched=true; if($('ltpaceHint'))$('ltpaceHint').textContent='задано вручную'; recalcEstimate();});
   $('peakVol').addEventListener('input',()=>{peakTouched=true; recalcEstimate();});
   $('runs').addEventListener('change',()=>{runsTouched=true; recalcEstimate();});
+  $('runDays').addEventListener('change',recalcEstimate);
+  $('longDow').addEventListener('change',recalcEstimate);
   $('strength').addEventListener('change',()=>{strTouched=true; recalcEstimate();});
   $('tag').addEventListener('input',()=>{tagTouched=true;});
   const sl=$('slider'); if(sl)sl.addEventListener('input',()=>{sliderTouched=true;recalcEstimate();});
@@ -2565,7 +2651,9 @@ function readResRows(){return Array.from(document.querySelectorAll('#resList .re
 function setResRows(list){$('resList').innerHTML='';
   const arr=(list&&list.length?list:[{dist:10000,time:'41:30'}]);
   arr.forEach(r=>addResRow(r.dist,r.time||(r.sec?fmtT(r.sec):'')));}
-// набор вариантов «пробежек в неделю»: в межсезонье допустимо 1–2, в плане под цель — от 3
+function selectedRunDays(){
+  return Array.from($('runDays').querySelectorAll('input:checked'),input=>+input.value);
+}
 function syncRunsOptions(min){const s=$('runs');if(!s||(s.options.length&&+s.options[0].value===min))return;
   const cur=+s.value;s.innerHTML='';for(let v=min;v<=12;v++){const o=document.createElement('option');o.value=v;o.textContent=v;s.appendChild(o);}
   s.value=String(cur>=min?cur:Math.max(min,3));}
@@ -2582,7 +2670,7 @@ function recalcOffseasonEstimate(){
     if($('peakVol')&&!peakTouched)$('peakVol').value=recV;
     if($('peakRec'))$('peakRec').textContent='рекомендовано ≈'+recV+' км/нед'+(volUnit==='h'?' (оценочно из ч/нед)':'')+(peakTouched?' · задано вручную':'');
     syncRunsOptions(1);
-    const recRuns=offseasonRunsPerWeek(exp,curVolKm);
+    const recRuns=Math.max(1,Math.min(selectedRunDays().length,offseasonRunsPerWeek(exp,curVolKm)));
     if($('runs')&&!runsTouched)$('runs').value=recRuns;
     if($('runsRec'))$('runsRec').textContent='рекомендовано '+recRuns+(runsTouched?' · задано вручную':'');
     const recStr=offseasonStrengthPerWeek(exp);
@@ -2597,7 +2685,7 @@ function recalcEstimateNow(){
   if((($('planMode')&&$('planMode').value)||'goal')==='offseason'){recalcOffseasonEstimate();return;}
   const el=$('goalEstimate'); if(!el)return;
   try{
-    syncRunsOptions(3);
+    syncRunsOptions(Math.max(1,Math.min(3,selectedRunDays().length)));
     const gd=+$('goalDist').value; const tg=$('tgtGoal'); if(tg)tg.placeholder=phShort(gd);
     const results=readResRows();
     if(!$('goalD').value||!$('startD').value){el.innerHTML='добавьте даты — покажу прогноз';return;}
@@ -2664,15 +2752,17 @@ function startHistLoads(startISO){
 }
 function readCfg(opts){
   opts=opts||{};
+  const runDays=selectedRunDays();
+  if(!runDays.length)throw RUN_DAYS_ERROR;
   const planMode=($('planMode')&&$('planMode').value)||'goal';
-  if(planMode==='offseason')return readOffseasonCfg();
+  if(planMode==='offseason')return readOffseasonCfg(runDays);
   const req=(id,nm)=>{const v=parseT($(id).value);if(v==null)throw `Не разобрал «${nm}» — формат м:сс или ч:мм:сс.`;return v;};
   if(!$('goalD').value)throw 'Укажите дату главного старта.';
   if(!$('startD').value)throw 'Укажите дату начала плана.';
   const results=readResRows();
   const cross=readCross();
   const cfg={startISO:$('startD').value,goalISO:$('goalD').value,goalDist:+$('goalDist').value,
-    tuneRaces:readTuneRows(),results,
+    tuneRaces:readTuneRows(),results,runDays,
     tgtGoalManual:tgtTouched,
     tgtGoal:opts.forecast?(parseT($('tgtGoal').value)||null):req('tgtGoal','цель'),
     runsAuto:(typeof runsTouched==='undefined')?false:!runsTouched,
@@ -2731,14 +2821,14 @@ function readCfg(opts){
   }
   {
     const crossDaysN=(cross||[]).reduce((a,c)=>a+((c.days&&c.days.length)||0)+(c.auto?1:0),0);
-    const runDays=Math.min(cfg.runs,7);
-    if(runDays+crossDaysN>7)WARN.push(`${cfg.runs} пробежек + ${crossDaysN} кросс-тренировок больше 7 дней: кросс встанет вторым в дни бега, а где места нет — не будет поставлен.`);
+    const runDayCount=Math.min(cfg.runs,runDays.length);
+    if(runDayCount+crossDaysN>7)WARN.push(`${cfg.runs} пробежек + ${crossDaysN} кросс-тренировок больше 7 дней: кросс встанет вторым в дни бега, а где места нет — не будет поставлен.`);
   }
   cfg.warnings=WARN;
   return cfg;
 }
 
-function readOffseasonCfg(){
+function readOffseasonCfg(runDays){
   if(!$('startD').value)throw 'Укажите дату начала плана.';
   const exp=($('exp')&&$('exp').value)||'inter';
   const volUnit=($('volUnit')&&$('volUnit').value)||'km';
@@ -2747,7 +2837,7 @@ function readOffseasonCfg(){
   const cfg={planMode:'offseason',
     startISO:$('startD').value,
     age:+($('age')&&$('age').value)||35,
-    curVol,volUnit,exp,
+    curVol,volUnit,exp,runDays,
     ltPace:(()=>{const v=(($('ltpace')&&$('ltpace').value)||'').trim().split(':').map(Number);return v.length===2&&!v.some(isNaN)?v[0]*60+v[1]:null;})(),
     owWeeks:owWeeksVal||undefined,
     runs:+(($('runs')&&$('runs').value))||undefined,
@@ -2950,14 +3040,18 @@ $('importInput').onchange=(e)=>{
     if(full){
       try{fillForm(full);}catch(err){}
       try{
-        const pp=buildPlan({...full});
+        const pp=full.planMode==='offseason'?buildOffseasonPlan(full):buildPlan(full);
+        if(pp.error)throw pp.error;
         LAST=pp; render(pp);
         refreshView();
-        note.innerHTML=badNote+'Восстановлено из JSON: достижимость и зоны — по входным параметрам; графики и таблица — из фактического загруженного плана. Наведите на тренировку и нажмите ✎ для правки.';
+        note.innerHTML=full.planMode==='offseason'
+          ?badNote+'Параметры межсезонья и тренировки восстановлены из JSON.'
+          :badNote+'Восстановлено из JSON: достижимость и зоны — по входным параметрам; графики и таблица — из фактического загруженного плана. Наведите на тренировку и нажмите ✎ для правки.';
       }catch(err){
         note.innerHTML='Параметры из JSON заполнены, но аналитику собрать не удалось: '+esc(String(err&&err.message||err))+'. Проверьте поля и нажмите «Построить план».';
       }
     } else {
+      $('runDays').querySelectorAll('input').forEach(input=>{input.checked=true;});
       const pr=reconstructFromWorkouts(data);
       if(pr)fillDatesTunes(pr);
       note.innerHTML=badNote+'JSON без исходных параметров: восстановлены основные даты'+(pr&&pr.tuneRaces.length?` и промежуточные старты (${pr.tuneRaces.length})`:'')+' из тренировок. Заполните остальные поля (результаты, цели, объём) и нажмите «Построить план» — тогда экспорт HTML соберёт все блоки.';
@@ -2979,7 +3073,7 @@ $('recBtn').onclick=()=>{
   const weeks=clamp(+$('recWeeks').value||3,1,8);
   const reason=$('recReason').value;
   setZPaceFrom((LAST&&LAST.cfg)||(META&&META.cfg)||null);
-  const res=adaptRecovery(EDIT,fromISO,weeks,reason);
+  const res=adaptRecovery(EDIT,fromISO,weeks,reason,META?.cfg?.runDays);
   EDIT=res.workouts; LAST=null; ANALYTICS_HTML=''; $('out').innerHTML='';
   if(META){META.recovery={from:fromISO,weeks,reason};}
   renderEditor();

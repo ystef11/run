@@ -41,9 +41,15 @@
   .slider .nm{font-size:14px;font-weight:600;}
   .slider .vv{font-family:ui-monospace,monospace;font-size:16px;font-weight:800;color:var(--accent);}
   .slider .hint{font-size:12px;color:var(--muted);margin-top:4px;}
-  input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;background:#e7e4dd;outline:none;}
-  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;border-radius:50%;background:var(--accent);cursor:pointer;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25);}
-  input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:var(--accent);cursor:pointer;border:3px solid #fff;}
+  .range{--thumb-radius:12px;position:relative;height:24px;margin:0 2px;}
+  .range::before{content:"";position:absolute;inset:9px 0;height:6px;border-radius:3px;background:#e7e4dd;}
+  .range input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;pointer-events:none;}
+  .range-path{position:absolute;inset:0 var(--thumb-radius);pointer-events:none;}
+  .range-thumb{position:absolute;left:var(--position);top:50%;transform:translate(-50%,-50%);
+    width:calc(2 * var(--thumb-radius));height:calc(2 * var(--thumb-radius));border-radius:50%;
+    background:var(--accent);border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.25);
+    cursor:grab;pointer-events:auto;touch-action:pan-y pinch-zoom;user-select:none;}
+  .range input:focus-visible + .range-path .range-thumb{outline:2px solid var(--blue);outline-offset:2px;}
 
   .outs{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden;}
   .out{background:var(--card);padding:15px;}
@@ -101,13 +107,19 @@
   <div class="panel">
     <div class="label">Состав углеводов</div>
     <div class="slider">
-      <div class="row"><span class="nm">Глюкоза : фруктоза</span><span class="vv" id="v_ratio">2.0 : 1</span></div>
-      <input type="range" id="ratio" min="1.5" max="3" step="0.05" value="2">
+      <div class="row"><span class="nm" id="label_ratio">Глюкоза : фруктоза</span><span class="vv" id="v_ratio">2.0 : 1</span></div>
+      <div class="range">
+        <input type="range" id="ratio" min="1.5" max="3" step="0.05" value="2" aria-labelledby="label_ratio">
+        <div class="range-path" aria-hidden="true"><div class="range-thumb"></div></div>
+      </div>
       <div class="hint">2:1 — усреднённый максимум усвоения (до ~90 г/ч), у разных людей усвоение отличается. От 1,5:1 — больше фруктозы, если она заходит лучше. 3:1 — больше глюкозы, мягче по сладости/фруктозе.</div>
     </div>
     <div class="slider">
-      <div class="row"><span class="nm">Декстроза в глюкозной части</span><span class="vv" id="v_dex">30 %</span></div>
-      <input type="range" id="dex" min="0" max="100" step="5" value="30">
+      <div class="row"><span class="nm" id="label_dex">Декстроза в глюкозной части</span><span class="vv" id="v_dex">30 %</span></div>
+      <div class="range">
+        <input type="range" id="dex" min="0" max="100" step="5" value="30" aria-labelledby="label_dex">
+        <div class="range-path" aria-hidden="true"><div class="range-thumb"></div></div>
+      </div>
       <div class="hint" id="dex_hint">30% глюкозной части — декстроза (слаще, ниже вязкость → воды меньше).</div>
     </div>
   </div>
@@ -214,17 +226,48 @@
   function setGrams(v){ $('grams').value=v; calc(); }
   ['grams','ratio','dex'].forEach(id=>$(id).addEventListener('input',calc));
 
-  // Разрешаем перемещение ползунка только перетягиванием точки, клик по полосе — без эффекта
   function onlyDragThumb(input){
-    const THUMB=24;
-    input.addEventListener('pointerdown', function(e){
-      const rect=input.getBoundingClientRect();
-      const min=parseFloat(input.min), max=parseFloat(input.max), val=parseFloat(input.value);
-      const frac=(val-min)/(max-min);
-      const usable=rect.width-THUMB;
-      const thumbX=THUMB/2+frac*usable;
-      const clickX=e.clientX-rect.left;
-      if(Math.abs(clickX-thumbX) > THUMB/2+4){ e.preventDefault(); }
+    const path=input.nextElementSibling;
+    const thumb=path.firstElementChild;
+    const min=Number(input.min), max=Number(input.max), step=Number(input.step);
+    const decimals=(input.step.split('.')[1] || '').length;
+    let drag;
+
+    function positionThumb(){
+      thumb.style.setProperty('--position', `${(input.valueAsNumber-min)/(max-min)*100}%`);
+    }
+    input.addEventListener('input',positionThumb);
+    positionThumb();
+
+    thumb.addEventListener('pointerdown',e=>{
+      if(drag || !e.isPrimary || e.button!==0) return;
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,value:input.valueAsNumber,horizontal:false};
+      thumb.setPointerCapture(e.pointerId);
+    });
+    thumb.addEventListener('pointermove',e=>{
+      if(drag?.id!==e.pointerId) return;
+      const dx=e.clientX-drag.x;
+      if(!drag.horizontal){
+        const dy=Math.abs(e.clientY-drag.y);
+        if(dy>=5 && dy>Math.abs(dx)){
+          thumb.releasePointerCapture(e.pointerId);
+          drag=undefined;
+          return;
+        }
+        if(Math.abs(dx)<5 || Math.abs(dx)<=dy) return;
+        drag.horizontal=true;
+      }
+      const width=path.getBoundingClientRect().width;
+      if(!width) return;
+      const value=drag.value+dx/width*(max-min);
+      const next=Math.max(min,Math.min(max,min+Math.round((value-min)/step)*step));
+      if(Number(next.toFixed(decimals))!==input.valueAsNumber){
+        input.value=next.toFixed(decimals);
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    });
+    thumb.addEventListener('lostpointercapture',e=>{
+      if(drag?.id===e.pointerId) drag=undefined;
     });
   }
   ['ratio','dex'].forEach(id=>onlyDragThumb($(id)));

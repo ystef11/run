@@ -41,7 +41,7 @@
 
   .triofields{display:flex;gap:10px;flex-wrap:wrap;}
   .field{flex:1;min-width:80px;}
-  .field .fl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:6px;}
+  .field .fl{display:block;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:6px;}
   .field .box{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff;}
   .field input{flex:1;width:100%;border:none;height:52px;text-align:center;font-size:22px;font-weight:800;background:#fff;color:var(--ink);font-family:ui-monospace,monospace;-moz-appearance:textfield;min-width:0;}
   .field input::-webkit-outer-spin-button,.field input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
@@ -115,7 +115,7 @@
     <div class="label">Время</div>
     <div class="triofields">
       <div class="field"><div class="fl">Часы</div><div class="box"><input id="t_h" class="mono" type="number" min="0" max="99" value="0" inputmode="numeric">
-        <div class="arrows"><button onclick="bumpField('t_h',1,99)">▲</button><button onclick="bumpField('t_h',-1,99)">▼</button></div>
+        <div class="arrows"><button onclick="bumpField('t_h',1,Number($('t_h').max))">▲</button><button onclick="bumpField('t_h',-1,Number($('t_h').max))">▼</button></div>
       </div></div>
       <div class="colon">:</div>
       <div class="field"><div class="fl">Минуты</div><div class="box"><input id="t_m" class="mono" type="number" min="0" max="59" value="40" inputmode="numeric">
@@ -124,6 +124,19 @@
       <div class="colon">:</div>
       <div class="field"><div class="fl">Секунды</div><div class="box"><input id="t_s" class="mono" type="number" min="0" max="59" value="0" inputmode="numeric">
         <div class="arrows"><button onclick="bumpField('t_s',1,59)">▲</button><button onclick="bumpField('t_s',-1,59)">▼</button></div>
+      </div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="label" id="pace_label">Средний темп (мин/км)</div>
+    <div class="triofields">
+      <div class="field"><label class="fl" for="p_m">Минуты</label><div class="box"><input id="p_m" class="mono" type="number" min="0" value="4" inputmode="numeric" aria-describedby="pace_label">
+        <div class="arrows"><button onclick="bumpField('p_m',1)">▲</button><button onclick="bumpField('p_m',-1)">▼</button></div>
+      </div></div>
+      <div class="colon">:</div>
+      <div class="field"><label class="fl" for="p_s">Секунды</label><div class="box"><input id="p_s" class="mono" type="number" min="0" max="59" value="0" inputmode="numeric" aria-describedby="pace_label">
+        <div class="arrows"><button onclick="bumpField('p_s',1,59)">▲</button><button onclick="bumpField('p_s',-1,59)">▼</button></div>
       </div></div>
     </div>
   </div>
@@ -243,6 +256,27 @@
   }
   function setUnit(u){
     U=u; $('un_km').classList.toggle('on',u==='km'); $('un_mi').classList.toggle('on',u==='mi');
+    $('pace_label').textContent = u==='mi' ? 'Средний темп (мин/милю)' : 'Средний темп (мин/км)';
+    fromTime();
+  }
+
+  function fromTime(){
+    const pace = Math.max(0, Math.round(getTimeSec() / getDist() * (U==='mi' ? KMI : 1)));
+    $('p_m').value = Math.floor(pace / 60);
+    $('p_s').value = pace % 60;
+    render();
+  }
+
+  function fromPace(){
+    const minutes = parseInt($('p_m').value,10) || 0;
+    const seconds = parseInt($('p_s').value,10) || 0;
+    const time = Math.max(0, Math.round((minutes*60 + seconds) * getDist() / (U==='mi' ? KMI : 1)));
+    if(!Number.isSafeInteger(time)) return;
+    const hours = Math.floor(time / 3600);
+    $('t_h').max = Math.max(99, hours);
+    $('t_h').value = hours;
+    $('t_m').value = Math.floor(time / 60) % 60;
+    $('t_s').value = time % 60;
     render();
   }
 
@@ -335,8 +369,8 @@
     $('rows').innerHTML = rowsHtml;
   }
 
-  function bumpDist(x){ $('dist').value=(Math.round((parseFloat($('dist').value)||0)*100)/100 + x).toFixed(2); render(); }
-  function setDist(v){ $('dist').value=v; render(); }
+  function bumpDist(x){ $('dist').value=(Math.round((parseFloat($('dist').value)||0)*100)/100 + x).toFixed(2); fromTime(); }
+  function setDist(v){ $('dist').value=v; fromTime(); }
   function bumpStep(x){ $('step').value=Math.max(0.01,(Math.round((parseFloat($('step').value)||0)*100)/100 + x)).toFixed(2); render(); }
   function setStep(v){ $('step').value=v; render(); }
   function bumpSplit(x){ $('split').value=(parseFloat($('split').value)||0) + x; render(); }
@@ -344,14 +378,16 @@
   function bumpField(id,x,max){
     const el=$(id);
     let v=(parseInt(el.value,10)||0)+x;
-    if(v<0)v=max; if(v>max)v=0;
+    if(v<0)v=max ?? 0; if(v>max)v=0;
     el.value=v;
     el.dispatchEvent(new Event('input'));
   }
 
-  ['dist','step','split','t_h','t_m','t_s'].forEach(id=>$(id).addEventListener('input', render));
+  ['dist','t_h','t_m','t_s'].forEach(id=>$(id).addEventListener('input', fromTime));
+  ['p_m','p_s'].forEach(id=>$(id).addEventListener('input', fromPace));
+  ['step','split'].forEach(id=>$(id).addEventListener('input', render));
 
-  render();
+  fromTime();
 </script>
 </body>
 </html>
